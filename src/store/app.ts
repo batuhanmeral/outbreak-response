@@ -30,8 +30,8 @@ interface AppState {
   notice: (Notice & { id: number }) | null;
 
   recording: Recording | null;
-  /** The last outbreak of the plan that is not on screen. */
-  parked: Partial<Record<PlanId, Recording>>;
+  /** The last outbreak of the plan that is not on screen, with all that belongs to it. */
+  parked: Partial<Record<PlanId, Pick<AppState, "branches" | "revealed"> & { recording: Recording }>>;
   /** Courses that a decision in the past has replaced, newest first. */
   branches: Recording[];
   playing: boolean;
@@ -75,8 +75,8 @@ interface AppState {
 }
 
 /** Puts the current outbreak aside when another plan takes its place. */
-const park = ({ recording, parked }: AppState, next: PlanId): AppState["parked"] =>
-  recording && recording.plan !== next ? { ...parked, [recording.plan]: recording } : parked;
+const park = ({ recording, branches, revealed, parked }: AppState, next: PlanId): AppState["parked"] =>
+  recording && recording.plan !== next ? { ...parked, [recording.plan]: { recording, branches, revealed } } : parked;
 
 export const randomSeed = () => crypto.getRandomValues(new Uint32Array(1))[0]! % 1_000_000;
 
@@ -195,13 +195,13 @@ export const useApp = create<AppState>()((set, get) => {
       }),
 
     ensureRecording: () => {
-      const { recording, parked, scenario, plan } = get();
-      const kept = [recording, parked[plan]].find((r) => r?.plan === plan && isCurrent(r, scenario));
-      if (!kept) return get().startOutbreak();
+      const { recording, branches, revealed, parked, scenario, plan } = get();
+      const kept = recording?.plan === plan ? { recording, branches, revealed } : parked[plan];
+      if (!kept || !isCurrent(kept.recording, scenario)) return get().startOutbreak();
       set((s) => ({
-        recording: kept.scenario === scenario ? kept : { ...kept, scenario },
+        ...kept,
+        recording: kept.recording.scenario === scenario ? kept.recording : { ...kept.recording, scenario },
         parked: park(s, plan),
-        branches: kept === recording ? s.branches : [],
       }));
     },
     startOutbreak: (exercise = {}) => {
@@ -231,7 +231,8 @@ export const useApp = create<AppState>()((set, get) => {
       if (!recording || recording.interventions.length >= LIMITS.interventions) return;
       const next = respond(recording, choice);
       if (!next) return;
-      const hadFuture = recording.cursor < recording.frames.length - 1;
+      // After a reload the later days are not simulated yet, but their decisions are known.
+      const hadFuture = recording.cursor < recording.frames.length - 1 || recording.interventions.some((i) => i.day > recording.cursor);
       set({ recording: next, branches: hadFuture ? [recording, ...branches].slice(0, BRANCHES) : branches });
       if (hadFuture) notify({ key: "branched", detail: String(currentFrame(recording).day) });
     },

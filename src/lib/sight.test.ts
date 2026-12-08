@@ -30,7 +30,12 @@ describe("the view of the authorities", () => {
   });
 
   it("shows the states of all people when it is off", () => {
-    const seen = new Set(Array.from({ length: state.status.length }, (_, p) => markOf(state, p, false)));
+    const day = startSimulation(model, 21);
+    const seen = new Set<string>();
+    for (let i = 0; i < 70; i++) {
+      step(model, day, 21);
+      for (let p = 0; p < day.status.length; p++) seen.add(markOf(day, p, false));
+    }
     expect([...seen]).toEqual(expect.arrayContaining(["unknown", "incubating", "symptomatic", "recovered"]));
     expect(bulletin(model, state, false).truth!.infected).toBeGreaterThan(bulletin(model, state, true).reportedTotal);
   });
