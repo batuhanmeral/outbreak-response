@@ -21,9 +21,10 @@ export function AnalysisView() {
   const { number } = useLabels();
   const scenario = useApp((s) => s.scenario);
   const [runs, setRuns] = useState(500);
-  const { comparison, job, failed } = useAnalysis();
+  const comparison = useAnalysis((s) => s.comparison);
+  const own = useAnalysis((s) => s.jobs.comparison);
+  const failed = useAnalysis((s) => s.failed.comparison);
   const { compare, cancel } = useAnalysis.getState();
-  const own = job?.kind === "comparison" ? job : null;
   return (
     <div className="mx-auto max-w-5xl px-6 py-7">
       <h2 className="text-2xl">{t("title")}</h2>
@@ -40,7 +41,7 @@ export function AnalysisView() {
           </select>
         </label>
         {own ? (
-          <button type="button" className="btn" onClick={cancel}>
+          <button type="button" className="btn" onClick={() => cancel("comparison")}>
             {t("cancel")}
           </button>
         ) : (

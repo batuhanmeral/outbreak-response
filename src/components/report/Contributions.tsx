@@ -15,17 +15,16 @@ export function Contributions({ recording, end }: { recording: Recording; end: S
   const t = useTranslations("report");
   const failedText = useTranslations("analysis");
   const { number } = useLabels();
-  const { findings, job, failed } = useAnalysis();
+  const findings = useAnalysis((s) => s.findings);
+  const job = useAnalysis((s) => s.jobs.findings);
+  const failed = useAnalysis((s) => s.failed.findings);
   const { investigate } = useAnalysis.getState();
   const key = findingsKey(recording);
   const ready = findings?.key === key ? findings : null;
-  const running = job?.kind === "findings";
 
   useEffect(() => {
     if (useAnalysis.getState().findings?.key !== key) void useAnalysis.getState().investigate(recording);
-    return () => {
-      if (useAnalysis.getState().job?.kind === "findings") useAnalysis.getState().cancel();
-    };
+    return () => useAnalysis.getState().cancel("findings");
     // The key says everything about the outbreak that matters here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
@@ -34,17 +33,17 @@ export function Contributions({ recording, end }: { recording: Recording; end: S
     <section className="mt-12">
       <h2 className="text-xl">{t("measures")}</h2>
       <p className="mt-1 max-w-3xl text-ink-2">{t("measuresHint", { days: DAYS_EARLIER, runs: REPORT_RUNS })}</p>
-      {running && (
+      {job && (
         <div className="mt-4">
           <Progress text={t("computing", { done: number(job.done), total: number(job.total) })} share={job.done / job.total} />
         </div>
       )}
-      {failed && !running && (
+      {failed && !job && (
         <p role="alert" className="mt-4 font-semibold">
           {failedText("failed", { detail: failed })}
         </p>
       )}
-      {!ready && !running && (
+      {!ready && !job && (
         <button type="button" className="btn mt-4" onClick={() => void investigate(recording)}>
           {t("compute")}
         </button>

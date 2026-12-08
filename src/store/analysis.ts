@@ -35,11 +35,11 @@ type Kind = "comparison" | "findings";
 interface AnalysisState {
   comparison: Comparison | null;
   findings: Findings | null;
-  job: { kind: Kind; done: number; total: number } | null;
-  failed: string | null;
+  jobs: Partial<Record<Kind, { done: number; total: number }>>;
+  failed: Partial<Record<Kind, string>>;
   compare: (scenario: Scenario, runs: number) => Promise<void>;
   investigate: (recording: Recording) => Promise<void>;
-  cancel: () => void;
+  cancel: (kind: Kind) => void;
 }
 
 /** Shared outbreaks behind each average in the report. */
@@ -48,17 +48,20 @@ export const DAYS_EARLIER = 7;
 
 export const findingsKey = ({ scenario, plan, seed, interventions }: Recording) => JSON.stringify([simulationKey(scenario, plan), seed, interventions]);
 
-let controller: AbortController | null = null;
+const controllers: Partial<Record<Kind, AbortController>> = {};
 
 export const useAnalysis = create<AnalysisState>()((set) => {
-  /** Starts a job, replacing the one that is running. */
+  const report = (kind: Kind, job?: { done: number; total: number }, failed?: string) =>
+    set((s) => ({ jobs: { ...s.jobs, [kind]: job }, failed: { ...s.failed, [kind]: failed } }));
+
+  /** Starts a job, replacing the one of the same kind that is running. */
   const launch = async (kind: Kind, jobs: BatchJob[], finish: (rows: Row[][]) => Partial<AnalysisState>) => {
-    controller?.abort();
+    controllers[kind]?.abort();
     const own = new AbortController();
-    controller = own;
+    controllers[kind] = own;
     const total = jobs.reduce((sum, j) => sum + j.count, 0);
     const done = jobs.map(() => 0);
-    set({ job: { kind, done: 0, total }, failed: null });
+    report(kind, { done: 0, total });
     try {
       const rows = await Promise.all(
         jobs.map((job, i) =>
@@ -66,24 +69,26 @@ export const useAnalysis = create<AnalysisState>()((set) => {
             signal: own.signal,
             onBatch: (n) => {
               done[i] = n;
-              if (controller === own) set({ job: { kind, done: done.reduce((a, b) => a + b, 0), total } });
+              if (controllers[kind] === own) report(kind, { done: done.reduce((a, b) => a + b, 0), total });
             },
           }),
         ),
       );
-      if (controller === own) set({ ...finish(rows), job: null });
+      if (controllers[kind] !== own) return;
+      set(finish(rows));
+      report(kind);
     } catch (error) {
-      if (controller !== own) return;
+      if (controllers[kind] !== own) return;
       own.abort();
-      set({ job: null, failed: isAbort(error) ? null : String(error instanceof Error ? error.message : error) });
+      report(kind, undefined, isAbort(error) ? undefined : String(error instanceof Error ? error.message : error));
     }
   };
 
   return {
     comparison: null,
     findings: null,
-    job: null,
-    failed: null,
+    jobs: {},
+    failed: {},
 
     compare: (scenario, runs) =>
       launch(
@@ -111,10 +116,10 @@ export const useAnalysis = create<AnalysisState>()((set) => {
       });
     },
 
-    cancel: () => {
-      controller?.abort();
-      controller = null;
-      set({ job: null });
+    cancel: (kind) => {
+      controllers[kind]?.abort();
+      delete controllers[kind];
+      report(kind);
     },
   };
 });
