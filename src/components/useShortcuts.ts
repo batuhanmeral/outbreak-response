@@ -16,10 +16,11 @@ export function useShortcuts() {
       const key = event.key.toLowerCase();
 
       if (command && (key === "z" || key === "y")) {
+        // Elsewhere it would undo an edit of the town and end the outbreak on screen.
+        if (app.view !== "build") return;
         event.preventDefault();
         if (key === "y" || event.shiftKey) app.redo();
         else app.undo();
-        if (app.view !== "build") app.ensureRecording();
         return;
       }
       if (app.view !== "outbreak" || command || event.altKey || !app.recording) return;

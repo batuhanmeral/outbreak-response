@@ -2,7 +2,7 @@
 
 import { useTranslations } from "use-intl";
 import { levelsOf } from "@/engine/scenario";
-import { chosenLevel, isOver, M } from "@/engine/simulation";
+import { affords, chosenLevel, isOver, M } from "@/engine/simulation";
 import { MEASURES, type Measure, type SimState } from "@/engine/types";
 import { currentFrame, type Recording } from "@/lib/exercise";
 import { useLabels } from "@/lib/labels";
@@ -85,7 +85,8 @@ function MeasureSwitch({ measure, recording, state }: { measure: Measure; record
   const locked = state.locked[m]!;
   const name = t(`measure.${measure}.name`);
   const population = recording.scenario.town.population;
-  const usual = Math.max(chosen, level, recording.model.plan.find((e) => e.measure === measure)?.level ?? 1);
+  /** The size on now, or the one it would come back with. */
+  const usual = chosen || level || (recording.model.plan.find((e) => e.measure === measure)?.level ?? 1);
 
   const status = () => {
     if (locked) {
@@ -118,7 +119,7 @@ function MeasureSwitch({ measure, recording, state }: { measure: Measure; record
             onChange={(e) => decide({ measure, level: Number(e.target.value) })}
           >
             {Array.from({ length: levelsOf(measure) }, (_, i) => (
-              <option key={i} value={i + 1}>
+              <option key={i} value={i + 1} disabled={i + 1 > level && !affords(recording.model, state, measure, i + 1)}>
                 {labels.size(measure, i + 1, population)}
               </option>
             ))}
