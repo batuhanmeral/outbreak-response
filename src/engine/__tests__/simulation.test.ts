@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { EFFECT, HORIZON, HOSPITAL } from "../catalog";
+import { EFFECT, HORIZON, HOSPITAL, MEASURE_INFO } from "../catalog";
 import { buildPreset, PRESET_IDS } from "../presets";
 import { deriveSeed } from "../rng";
-import { cloneState, createModel, intervene, isOver, runToEnd, startSimulation, step, totalInfected } from "../simulation";
+import { bedsOf, cloneState, createModel, intervene, isOver, M, runToEnd, startSimulation, step, totalInfected } from "../simulation";
 import { NEVER, STATUS, type Intervention, type PlanEntry, type Scenario, type SimState } from "../types";
 
 const riverside = buildPreset("riverside");
@@ -206,5 +206,89 @@ describe("what the authorities see", () => {
     const kept = [...state.isolatedUntil.keys()].filter((p) => state.isolatedUntil[p]! > 0 && state.reportedAt[p] === NEVER);
     expect(kept.length).toBeGreaterThan(0);
     expect(EFFECT.isolationDays).toBe(10);
+  });
+});
+
+/** A morning and a day with full control over the state. */
+function prepared(budget: number, spent: number) {
+  const model = { ...createModel(riverside, []), budget, tolerance: 1000, hazard: 0 };
+  const state = startSimulation(model, 1);
+  state.money = spent;
+  return { model, state, next: (n = 1) => Array.from({ length: n }).forEach(() => step(model, state, 1)) };
+}
+
+describe("a budget that is almost gone", () => {
+  it("keeps the beds that run when more cannot be paid", () => {
+    const { state, next } = prepared(100, 0);
+    intervene(state, { measure: "beds", level: 1 });
+    next();
+    state.money = 60;
+    intervene(state, { measure: "beds", level: 3 });
+    next(2);
+    expect(state.levels[M.beds]).toBe(1);
+    expect(state.locked[M.beds]).toBe(false);
+  });
+
+  it("does not pay for a measure that cannot run for a day, and leaves the others on", () => {
+    const { state, next } = prepared(1000, 0);
+    intervene(state, { measure: "test", level: 1 });
+    next();
+    state.money = 1000 - MEASURE_INFO.vaccine.setup[0]! - 2;
+    intervene(state, { measure: "vaccine", level: 1 });
+    next();
+    expect(state.levels[M.vaccine]).toBe(0);
+    expect(state.levels[M.test]).toBe(1);
+    expect(state.log.at(-1)).toMatchObject({ kind: "stop", measure: "vaccine", by: "money" });
+  });
+});
+
+it("makes every order of beds wait", () => {
+  const { model, state, next } = prepared(5000, 0);
+  const [few, , many] = MEASURE_INFO.beds.sizes!;
+  const own = model.town.hospitals * HOSPITAL.bedsPerHospital;
+  const extra = () => bedsOf(model, state) - own;
+  intervene(state, { measure: "beds", level: 1 });
+  next(10);
+  expect(extra()).toBe(few);
+  intervene(state, { measure: "beds", level: 3 });
+  next(EFFECT.bedDelay);
+  expect(extra()).toBe(few);
+  next();
+  expect(extra()).toBe(many);
+  intervene(state, { measure: "beds", level: 1 });
+  next();
+  expect(extra()).toBe(few);
+});
+
+describe("tests", () => {
+  const scenario = rich({ disease: { ...riverside.disease, silentShare: 0 } });
+
+  it("find everyone who needs a bed, whatever an earlier test said", () => {
+    for (const plan of [[], [always("test")], scenario.plans.B]) {
+      const end = everyDay(scenario, plan, 4, () => {});
+      let patients = 0;
+      end.needsBedAt.forEach((day, p) => {
+        if (day >= end.resolvesAt[p]! || day > HORIZON - 5) return;
+        patients++;
+        expect(end.reportedAt[p]).toBeLessThanOrEqual(day + 3);
+      });
+      expect(patients).toBeGreaterThan(0);
+    }
+  });
+
+  it("stay open to people who were tested or queued before they had symptoms", () => {
+    const seen = new Set<number>();
+    const model = createModel(scenario, scenario.plans.B);
+    for (let seed = 0; seed < 6; seed++) {
+      const state = startSimulation(model, seed);
+      while (!isOver(state)) {
+        step(model, state, seed);
+        state.testing.forEach((t, p) => {
+          // Without symptoms, only a known case or someone whose result is on its way is finished.
+          if (t === 2 && state.onsetAt[p]! > state.day && state.reportedAt[p] === NEVER && !state.results.some((r) => r.person === p)) seen.add(p);
+        });
+      }
+    }
+    expect([...seen]).toEqual([]);
   });
 });

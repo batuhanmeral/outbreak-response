@@ -64,6 +64,13 @@ describe("what if", () => {
     expect(earlier.log.filter((e) => e.measure === "mask").map((e) => e.day)).toEqual([14, 41]);
   });
 
+  it("a decision had come before an earlier one that kept the measure off", () => {
+    const interventions: Intervention[] = [{ day: 15, measure: "mask", level: 0 }, { day: 20, measure: "mask", level: 1 }];
+    const earlier = runVariant(model, { ...course, interventions }, 11, { kind: "earlier", measure: "mask", days: 7 });
+    expect(firstStart(earlier, "mask")!.day).toBe(14);
+    expect(earlier.log.some((e) => e.measure === "mask" && e.kind === "stop" && e.by === "player")).toBe(false);
+  });
+
   it("a measure that never started had come earlier: nothing changes", () => {
     expect(startEarlier(course, before, "mask", 7)).toBeNull();
     expect(runVariant(model, course, 11, { kind: "earlier", measure: "mask", days: 7 })).toEqual(before);

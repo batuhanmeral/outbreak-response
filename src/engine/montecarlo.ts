@@ -49,8 +49,12 @@ export function startEarlier({ plan, interventions }: Course, before: SimState, 
   }
   // A decision taken on one day works from the next morning.
   const at = interventions.findIndex((i) => i.measure === measure && i.level > 0 && i.day === started.day - 1);
-  const moved = interventions.map((i, n) => (n === at ? { ...i, day: Math.max(0, i.day - days) } : i));
-  return { plan, interventions: moved.toSorted((a, b) => a.day - b.day) };
+  const decision = interventions[at];
+  if (!decision) return null;
+  const moved = { ...decision, day: Math.max(0, decision.day - days) };
+  // An earlier "off" between the two days would end the measure again.
+  const others = interventions.filter((i, n) => n !== at && !(i.measure === measure && i.day >= moved.day && i.day <= decision.day));
+  return { plan, interventions: [...others, moved].toSorted((a, b) => a.day - b.day) };
 }
 
 export function runVariant(model: Model, course: Course, seed: number, variant: Variant): SimState {

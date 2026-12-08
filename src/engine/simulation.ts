@@ -130,6 +130,7 @@ export function startSimulation(model: Model, seed: number): SimState {
     blocked: MEASURES.map(() => 0),
     log: [],
     days: [],
+    bedOrders: [],
     money: 0,
     social: 0,
   };
@@ -174,6 +175,7 @@ export function cloneState(state: SimState): SimState {
     blocked: [...state.blocked],
     log: [...state.log],
     days: [...state.days],
+    bedOrders: [...state.bedOrders],
   };
 }
 
@@ -194,9 +196,8 @@ export function reportedLastWeek(state: SimState): number {
 }
 
 export function bedsOf(model: Model, state: SimState): number {
-  const level = state.levels[M.beds]!;
-  const ready = level > 0 && state.day >= state.startedAt[M.beds]! + EFFECT.bedDelay;
-  return model.town.hospitals * HOSPITAL.bedsPerHospital + (ready ? MEASURE_INFO.beds.sizes![level - 1]! : 0);
+  const extra = state.bedOrders.reduce((sum, o) => (o.ready <= state.day ? sum + o.beds : sum), 0);
+  return model.town.hospitals * HOSPITAL.bedsPerHospital + extra;
 }
 
 const PER_RESIDENT: ReadonlySet<Measure> = new Set(["test", "trace", "isolate", "mask", "vaccine"]);
@@ -225,11 +226,11 @@ function receiveResults(model: Model, state: SimState): number {
       later.push(result);
       continue;
     }
-    const { person, positive } = result;
+    const { person, positive, early } = result;
     if (person < 0) continue;
     if (!positive) {
       // A contact who was tested too early can be tested again when symptoms start.
-      if (state.status[person]! < STATUS.symptomatic) state.testing[person] = 0;
+      if (early && state.testing[person] === 2) state.testing[person] = 0;
       continue;
     }
     if (state.reportedAt[person] !== NEVER) continue;
@@ -242,15 +243,38 @@ function receiveResults(model: Model, state: SimState): number {
   return reported;
 }
 
+/** Sets a level. Beds that are added take time to arrive, those given back leave at once. */
+function setLevel(state: SimState, m: number, level: number): void {
+  if (m === M.beds) {
+    const size = (l: number) => (l > 0 ? MEASURE_INFO.beds.sizes![l - 1]! : 0);
+    let change = size(level) - size(state.levels[m]!);
+    if (change > 0) state.bedOrders.push({ beds: change, ready: state.day + EFFECT.bedDelay });
+    while (change < 0) {
+      const last = state.bedOrders.pop()!;
+      change += last.beds;
+      if (change > 0) state.bedOrders.push({ ...last, beds: change });
+    }
+  }
+  state.levels[m] = level;
+}
+
 function stop(state: SimState, m: number, by: StopReason): void {
-  state.levels[m] = 0;
+  setLevel(state, m, 0);
   state.log.push({ day: state.day, kind: "stop", measure: MEASURES[m]!, by });
+}
+
+/** Whether the budget covers the setup of a level and one day with everything that is on. */
+export function affords(model: Model, state: SimState, measure: Measure, level: number): boolean {
+  const setup = Math.max(0, setupCost(measure, level) - setupCost(measure, state.levels[M[measure]]!));
+  const today = MEASURES.reduce((sum, other, o) => sum + dailyCost(other, other === measure ? level : state.levels[o]!, model.town.size).money, 0);
+  return state.money + setup + today <= model.budget + 1e-9;
 }
 
 /** Turns measures on and off, and pays for the day. */
 function decide(model: Model, state: SimState, reportedToday: number): void {
   const { day } = state;
   const lastWeek = reportedToday + state.days.slice(-6).reduce((sum, d) => sum + d.reported, 0);
+  const starts: { measure: Measure; m: number; wanted: number; by: "player" | "plan" }[] = [];
   MEASURES.forEach((measure, m) => {
     if (state.locked[m]) return;
     const manual = state.manual[m]!;
@@ -265,21 +289,27 @@ function decide(model: Model, state: SimState, reportedToday: number): void {
       const due = entry.start.kind === "day" ? day >= entry.start.day : lastWeek >= entry.start.count;
       if (begun ? entry.duration === null || day < state.startedAt[m]! + entry.duration : due) wanted = entry.level;
     }
+    if (wanted === state.levels[m]) return;
+    if (wanted === 0) stop(state, m, by);
+    else starts.push({ measure, m, wanted, by: manual >= 0 ? "player" : "plan" });
+  });
+  // After the stops, so that the money they free counts.
+  for (const { measure, m, wanted, by } of starts) {
     const current = state.levels[m]!;
-    if (wanted === current) return;
-    if (wanted === 0) return stop(state, m, by);
-    const setup = Math.max(0, setupCost(measure, wanted) - setupCost(measure, current));
-    if (state.money + setup > model.budget) {
-      // Not enough left to begin with. Say so once instead of trying every day.
-      stop(state, m, "money");
-      state.locked[m] = true;
-      return;
+    if (wanted > current && !affords(model, state, measure, wanted)) {
+      // What already runs is left alone.
+      if (current > 0) state.manual[m] = current;
+      else {
+        stop(state, m, "money");
+        state.locked[m] = true;
+      }
+      continue;
     }
     if (current === 0) state.startedAt[m] = day;
-    state.money += setup;
-    state.levels[m] = wanted;
-    state.log.push({ day, kind: "start", measure, level: wanted, by: manual >= 0 ? "player" : "plan" });
-  });
+    state.money += Math.max(0, setupCost(measure, wanted) - setupCost(measure, current));
+    setLevel(state, m, wanted);
+    state.log.push({ day, kind: "start", measure, level: wanted, by });
+  }
 
   // When a ceiling is reached, the measure that weighs most on it goes first and does not return.
   for (const kind of ["money", "social"] as const) {
@@ -340,9 +370,9 @@ function progress(model: Model, state: SimState, seed: number, beds: number): nu
       state.daysWithoutBed[p]!++;
     }
     // Whoever turns up at the hospital is tested there, with or without a testing program.
-    if (state.testing[p] !== 2 && state.reportedAt[p] === NEVER) {
-      state.testing[p] = 2;
-      state.results.push({ person: p, ready: day + REPORTING.turnaround, positive: true });
+    if (state.testing[p] !== 3 && state.reportedAt[p] === NEVER) {
+      state.testing[p] = 3;
+      state.results.push({ person: p, ready: day + REPORTING.turnaround, positive: true, early: false });
     }
   }
   return waiting;
@@ -412,7 +442,7 @@ function test(model: Model, state: SimState, seed: number): void {
   const { day, status } = state;
   const level = state.levels[M.test]!;
   if (level === 0) {
-    for (const t of state.tests) if (t.person >= 0) state.testing[t.person] = 0;
+    for (const t of state.tests) if (t.person >= 0 && state.testing[t.person] === 1) state.testing[t.person] = 0;
     state.tests = [];
     return;
   }
@@ -427,14 +457,15 @@ function test(model: Model, state: SimState, seed: number): void {
 
   const queue = state.tests.filter((t) => {
     const stays = day - t.since < REPORTING.patience && (t.person < 0 || state.testing[t.person] === 1);
-    if (!stays && t.person >= 0 && state.testing[t.person] === 1) state.testing[t.person] = 2;
+    // People with symptoms give up. Contacts without any can still fall ill and ask for a test later.
+    if (!stays && t.person >= 0 && state.testing[t.person] === 1) state.testing[t.person] = day >= state.onsetAt[t.person]! ? 2 : 0;
     return stays;
   });
   for (const { person } of queue.splice(0, capacity("test", level, model.town.size))) {
     const ill = person >= 0 && (status[person] === STATUS.silent || status[person] === STATUS.symptomatic);
     const positive = ill && roll(seed, STREAM.testResult, person, day) < REPORTING.sensitivity;
     if (person >= 0) state.testing[person] = 2;
-    state.results.push({ person, ready: day + REPORTING.turnaround, positive });
+    state.results.push({ person, ready: day + REPORTING.turnaround, positive, early: person >= 0 && day < state.onsetAt[person]! });
   }
   state.tests = queue;
 }

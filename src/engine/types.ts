@@ -118,6 +118,8 @@ export interface PendingResult {
   person: number;
   ready: number;
   positive: boolean;
+  /** Taken before symptoms, so a negative result says little. */
+  early: boolean;
 }
 
 /** The whole town on one day. Times are days, NEVER when they do not happen. */
@@ -137,7 +139,7 @@ export interface SimState {
   layer: Uint8Array;
   daysWithoutBed: Uint8Array;
   reportedAt: Int16Array;
-  /** 0 not tested, 1 in the queue, 2 done. */
+  /** 0 can be tested, 1 in the queue, 2 done, 3 tested in the hospital. */
   testing: Uint8Array;
   isolatedUntil: Int16Array;
   vaccinatedAt: Int16Array;
@@ -155,6 +157,8 @@ export interface SimState {
   blocked: number[];
   log: LogEntry[];
   days: DayStats[];
+  /** Extra beds and the day each order is ready. */
+  bedOrders: { beds: number; ready: number }[];
   money: number;
   social: number;
 }
