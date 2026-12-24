@@ -12,6 +12,15 @@ The results are for education. They do not predict real outbreaks and are not me
 
 It is available in English and Turkish, works without a server and stores everything in your browser.
 
+## Tech stack
+
+- Next.js 16 (static export) and React 19 with the React Compiler
+- TypeScript
+- Tailwind CSS 4
+- Zustand for state, Zod for validation, use-intl for translations
+- Web Workers for the simulations, Canvas and SVG for the map and charts
+- Vitest and ESLint
+
 ## Install and run
 
 Needs Node.js 22.12 or newer.
@@ -37,6 +46,16 @@ npm run check
 ```
 
 This runs the linter, the type checker, the tests and the build.
+
+## Screenshots
+
+Play the outbreak day by day:
+
+![Outbreak screen on day 45 with infections on the map, the bulletin and the timeline](docs/screenshots/outbreak.png)
+
+Compare both plans over 500 outbreaks:
+
+![Analysis screen with the range of cases, deaths, beds and budget for each plan](docs/screenshots/analysis.png)
 
 ## License
 
